@@ -8,6 +8,9 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "db:up": "docker compose up -d",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --filter @agentdesk/db db:generate",
+    "db:migrate": "pnpm --filter @agentdesk/db db:migrate",
+    "db:studio": "pnpm --filter @agentdesk/db db:studio"
   }
 }
