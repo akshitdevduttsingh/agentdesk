@@ -1,0 +1,13 @@
+{
+  "name": "agentdesk",
+  "private": true,
+  "packageManager": "pnpm@12.28.0",
+  "scripts": {
+    "dev": "pnpm --filter @agentdesk/web dev",
+    "dev:worker": "pnpm --filter @agentdesk/worker dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down"
+  }
+}
