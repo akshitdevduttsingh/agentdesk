@@ -1,9 +1,11 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
 
 export default function SignInPage() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
@@ -14,13 +16,13 @@ export default function SignInPage() {
     setLoading(true);
     setMessage("");
 
-    const { data, error } = await authClient.signIn.email({ email, password });
+    const { error } = await authClient.signIn.email({ email, password });
 
     setLoading(false);
     if (error) {
       setMessage(`❌ ${error.message ?? "Sign-in failed"}`);
     } else {
-      setMessage(`✅ Signed in as ${data.user.email}`);
+      router.push("/"); // go to home page after logined 
     }
   }
 
