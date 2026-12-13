@@ -41,6 +41,7 @@ async function UserStatus() {
       <p>
         Workspace: <strong>{workspace?.name ?? "No workspace yet"}</strong>
       </p>
+      <Link href="/board" className="underline">Open board →</Link>
       <SignOutButton />
     </div>
   );

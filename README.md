@@ -85,7 +85,7 @@ docker-compose.yml   Local Postgres and Redis
 
 | Week | Goal | |
 |---|---|---|
-| 1 | Sign-up, workspace, task board saved to Postgres | 🔨 in progress: monorepo and database schema done |
+| 1 | Sign-up, workspace, task board saved to Postgres | ✅ done |
 | 2 | Agent runs in the background worker and saves its steps | ⏳ |
 | 3 | Live trace and approval gate | ⏳ |
 | 4 | Deployed demo, tests in CI | ⏳ |
