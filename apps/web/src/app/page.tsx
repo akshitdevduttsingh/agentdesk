@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Suspense } from "react";
 import { auth } from "@/lib/auth";
 import { SignOutButton } from "./sign-out-button";
+import { getUserWorkspace } from "@/lib/workspaces"; 
 
 export default function Home() {
   return (
@@ -20,6 +21,7 @@ export default function Home() {
 async function UserStatus() {
   // Pass the request's headers (which include the cookie) to Better Auth.
   const session = await auth.api.getSession({ headers: await headers() });
+  
 
   if (!session) {
     return (
@@ -29,11 +31,15 @@ async function UserStatus() {
       </div>
     );
   }
+  const workspace = await getUserWorkspace(session.user.id);
 
   return (
     <div className="flex flex-col gap-3">
       <p>
         Logged in as <strong>{session.user.name}</strong> ({session.user.email})
+      </p>
+      <p>
+        Workspace: <strong>{workspace?.name ?? "No workspace yet"}</strong>
       </p>
       <SignOutButton />
     </div>
