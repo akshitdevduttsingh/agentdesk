@@ -2,11 +2,13 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -172,6 +174,70 @@ export const tasks = pgTable(
   // The board's main query: "tasks in workspace X with status Y".
   (t) => [index("tasks_workspace_status_idx").on(t.workspaceId, t.status)],
 );
+// ---------------------------------------------------------------------------
+// runs: ONE attempt by an agent at a task. A task can have many runs.
+// ---------------------------------------------------------------------------
+export const runStatus = pgEnum("run_status", [
+  "queued", // waiting in the job queue
+  "running", // the worker is executing it
+  "awaiting_approval", // paused for a human (Week 3)
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    // If the agent is deleted later, keep the run's history (set null).
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+    status: runStatus("status").notNull().default("queued"),
+    // Copied from the agent when the run starts: a snapshot of what was used.
+    model: text("model").notNull(),
+    totalTokens: integer("total_tokens").notNull().default(0),
+    error: text("error"), // why it failed, if it did
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("runs_task_idx").on(t.taskId)],
+);
+
+// ---------------------------------------------------------------------------
+// steps: every thought / tool call / result in a run. This IS the trace.
+// Steps are only ever added, never edited, so there's no updated_at.
+// ---------------------------------------------------------------------------
+export const stepType = pgEnum("step_type", [
+  "thought",
+  "tool_call",
+  "tool_result",
+  "message",
+  "approval_request",
+  "error",
+]);
+
+export const steps = pgTable(
+  "steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(), // 1, 2, 3… order within the run
+    type: stepType("type").notNull(),
+    // The step's details. Shape depends on `type` (text, tool name + args, …).
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    tokens: integer("tokens").notNull().default(0),
+    createdAt: timestamps.createdAt,
+  },
+  // No two steps in a run can share a seq number. Also makes
+  // "steps of run X in order" fast, since a unique rule creates an index.
+  (t) => [unique("steps_run_seq_unique").on(t.runId, t.seq)],
+);
 
 // Row types inferred from the tables, for use across the app.
 export type User = typeof users.$inferSelect;
@@ -180,3 +246,6 @@ export type Agent = typeof agents.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type NewTask = typeof tasks.$inferInsert;
 export type TaskStatus = (typeof taskStatus.enumValues)[number];
+export type Run = typeof runs.$inferSelect;
+export type Step = typeof steps.$inferSelect;
+export type RunStatus = (typeof runStatus.enumValues)[number];
