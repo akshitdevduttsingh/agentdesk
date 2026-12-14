@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   // Our own workspace package is TypeScript source; let Next.js compile it.
-  transpilePackages: ["@agentdesk/db"],
+  transpilePackages: ["@agentdesk/db", "@agentdesk/shared"],
   turbopack: {
     rules: {
       "*.css": {

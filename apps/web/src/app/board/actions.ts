@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { agents, and, db, eq, runs, tasks, taskStatus, type TaskStatus } from "@agentdesk/db";
 import { requireWorkspace } from "@/lib/require-workspace";
 import { isModelId } from "./models";
+import { runQueue } from "@/lib/queue";
 
 export async function createTask(formData: FormData) {
   // 1. WHO is asking? Never trust the form for this; use the session.
@@ -71,17 +72,35 @@ export async function startRun(taskId: string, agentId: string) {
   if (!task || !agent) return;
 
   // All or nothing: mark the task running AND create its run.
-  await db.transaction(async (tx) => {
+  // The transaction returns the new run so we know its id.
+  const run = await db.transaction(async (tx) => {
     await tx
       .update(tasks)
       .set({ agentId: agent.id, status: "running" })
       .where(eq(tasks.id, task.id));
-    await tx.insert(runs).values({
-      taskId: task.id,
-      agentId: agent.id,
-      model: agent.model, // snapshot: what this run actually uses
-    });
+    const [created] = await tx
+      .insert(runs)
+      .values({
+        taskId: task.id,
+        agentId: agent.id,
+        model: agent.model, // snapshot: what this run actually uses
+      })
+      .returning({ id: runs.id });
+    return created;
   });
+  if (!run) return;
+
+  // AFTER the commit: hand the run to the worker.
+  try {
+    await runQueue.add("run", { runId: run.id }, { jobId: run.id });
+  } catch {
+    // Redis was down: the run exists but nobody will ever pick it up.
+    // Mark it failed so it doesn't sit "queued" forever.
+    await db
+      .update(runs)
+      .set({ status: "failed", error: "Could not queue the run", endedAt: new Date() })
+      .where(eq(runs.id, run.id));
+  }
 
   refresh();
 }

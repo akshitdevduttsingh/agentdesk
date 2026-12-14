@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file=../../.env src/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@agentdesk/shared": "workspace:*"
+    "@agentdesk/db": "workspace:*",
+    "@agentdesk/shared": "workspace:*",
+    "bullmq": "^6.7.14",
+    "ioredis": "^6.1.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
