@@ -1,10 +1,11 @@
 import { Suspense } from "react";
-import { asc, db, eq, tasks } from "@agentdesk/db";
 import { requireWorkspace } from "@/lib/require-workspace";
-import { createTask } from "./actions";
 import { COLUMNS } from "./columns";
 import { StatusSelect } from "./status-select";
-
+import { agents, asc, db, eq, tasks } from "@agentdesk/db";
+import { createAgent, createTask } from "./actions";
+import { MODELS } from "./models";
+import { RunWithAgent } from "./run-with-agent";
 
 export default function BoardPage() {
   return (
@@ -27,6 +28,13 @@ async function Board() {
     .where(eq(tasks.workspaceId, workspace.id))
     .orderBy(asc(tasks.position), asc(tasks.createdAt));
 
+    const agentRows = await db
+    .select()
+    .from(agents)
+    .where(eq(agents.workspaceId, workspace.id))
+    .orderBy(asc(agents.createdAt));
+    // Send the browser ONLY what it needs: id + name. Not system prompts etc.
+    const agentOptions = agentRows.map((agent) => ({ id: agent.id, name: agent.name }));
   return (
     <>
       <h1 className="mb-6 text-2xl font-semibold">{workspace.name}</h1>
@@ -40,6 +48,34 @@ async function Board() {
   />
   <button className="rounded bg-black px-4 text-white">Add task</button>
 </form>
+    <section className="mb-6 max-w-md">
+      <h2 className="mb-2 font-semibold">Agents</h2>
+      <ul className="mb-2 text-sm">
+        {agentRows.map((agent) => (
+          <li key={agent.id}>
+            🤖 {agent.name} <span className="opacity-60">({agent.model})</span>
+          </li>
+        ))}
+        {agentRows.length === 0 && <li className="opacity-60">No agents yet</li>}
+      </ul>
+      <form action={createAgent} className="flex gap-2">
+        <input
+          name="name"
+          placeholder="Agent name"
+          required
+          maxLength={60}
+          className="flex-1 rounded border p-2"
+        />
+        <select name="model" className="rounded border p-2">
+          {MODELS.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.label}
+            </option>
+          ))}
+        </select>
+        <button className="rounded bg-black px-4 text-white">Add agent</button>
+      </form>
+    </section>
       <div className="grid grid-cols-4 gap-4">
         {COLUMNS.map((column) => {
           // Split the rows into this column's tasks.
@@ -51,10 +87,16 @@ async function Board() {
               </h2>
               <ul className="flex flex-col gap-2">
                 {columnTasks.map((task) => (
-                  <li key={task.id} className="rounded bg-white p-2 shadow-sm">
-                     <p>{task.title}</p>
-                     <StatusSelect taskId={task.id} status={task.status} />
-                    </li>
+                   <li key={task.id} className="rounded bg-white p-2 shadow-sm">
+                    <p>{task.title}</p>
+                    {task.agentId && (
+                      <p className="text-xs opacity-60">
+                        🤖 {agentRows.find((agent) => agent.id === task.agentId)?.name ?? "Deleted agent"}
+                      </p>
+                    )}
+                    <StatusSelect taskId={task.id} status={task.status} />
+                    {task.status === "todo" && <RunWithAgent taskId={task.id} agents={agentOptions} />}
+                  </li>
                 ))}
               </ul>
             </section>
