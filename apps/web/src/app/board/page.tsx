@@ -1,8 +1,9 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { requireWorkspace } from "@/lib/require-workspace";
 import { COLUMNS } from "./columns";
 import { StatusSelect } from "./status-select";
-import { agents, asc, db, eq, tasks } from "@agentdesk/db";
+import { agents, asc, db, desc, runs, eq, tasks } from "@agentdesk/db";
 import { createAgent, createTask } from "./actions";
 import { MODELS } from "./models";
 import { RunWithAgent } from "./run-with-agent";
@@ -35,6 +36,18 @@ async function Board() {
     .orderBy(asc(agents.createdAt));
     // Send the browser ONLY what it needs: id + name. Not system prompts etc.
     const agentOptions = agentRows.map((agent) => ({ id: agent.id, name: agent.name }));
+    // Every run in this workspace, newest first. Keep the FIRST one per task
+    // = that task's latest run. (A run has no workspace_id, so join to tasks.)
+    const runRows = await db
+      .select({ id: runs.id, taskId: runs.taskId })
+      .from(runs)
+      .innerJoin(tasks, eq(tasks.id, runs.taskId))
+      .where(eq(tasks.workspaceId, workspace.id))
+      .orderBy(desc(runs.createdAt));
+    const latestRun = new Map<string, string>(); // taskId → runId
+    for (const run of runRows) {
+      if (!latestRun.has(run.taskId)) latestRun.set(run.taskId, run.id);
+    }
   return (
     <>
       <h1 className="mb-6 text-2xl font-semibold">{workspace.name}</h1>
@@ -93,6 +106,14 @@ async function Board() {
                       <p className="text-xs opacity-60">
                         🤖 {agentRows.find((agent) => agent.id === task.agentId)?.name ?? "Deleted agent"}
                       </p>
+                    )}
+                      {latestRun.has(task.id) && (
+                      <Link
+                        href={`/runs/${latestRun.get(task.id)}`}
+                        className="block text-xs text-blue-600 underline"
+                      >
+                        View run →
+                      </Link>
                     )}
                     <StatusSelect taskId={task.id} status={task.status} />
                     {task.status === "todo" && <RunWithAgent taskId={task.id} agents={agentOptions} />}
