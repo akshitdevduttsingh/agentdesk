@@ -1,9 +1,10 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { generateText } from "ai";
+import { generateText, isStepCount } from "ai";
 import { google } from "@ai-sdk/google";
 import { agents, db, eq, runs, steps, tasks } from "@agentdesk/db";
 import { RUN_QUEUE, type RunJobData } from "@agentdesk/shared";
+import { tools } from "./tools";
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is not set");
@@ -35,25 +36,53 @@ const worker = new Worker<RunJobData>(
       .set({ status: "running", startedAt: new Date() })
       .where(eq(runs.id, runId));
 
-    // The real AI call. The API key is read from GOOGLE_GENERATIVE_AI_API_KEY.
+    // The agent loop. The SDK calls the model, runs any tools it asks for,
+    // feeds the results back, and repeats until the model stops asking
+    // (or we hit the step limit).
+    let seq = 0; // step number within this run: 1, 2, 3...
     const result = await generateText({
-      model: google(row.model), // the model snapshotted on the run
-      instructions: row.systemPrompt || "You are a helpful assistant.",
+      model: google(row.model),
+      instructions:
+        row.systemPrompt ||
+        "You are a helpful agent. Use your tools to find facts before answering.",
       prompt: row.description ? `${row.title}\n\n${row.description}` : row.title,
-    });
-    const tokens = result.usage.totalTokens ?? 0;
-    console.log(`[worker] model answered (${tokens} tokens)`);
+      tools,
+      stopWhen: isStepCount(8), // hard cap: never loop forever, never burn the quota
 
-    // Save the answer as the trace's first step, finish the run, move the
-    // task to Done. One transaction: all three happen, or none do.
+      // Runs after EACH loop turn. We save the trace as it happens, not at the
+      // end, so a crash halfway still leaves every step up to that point.
+      onStepEnd: async (step) => {
+        const rows = [
+          ...step.toolCalls.map((call) => ({
+            type: "tool_call" as const,
+            payload: { toolName: call.toolName, input: call.input },
+          })),
+          ...step.toolResults.map((res) => ({
+            type: "tool_result" as const,
+            payload: { toolName: res.toolName, output: res.output },
+          })),
+          ...(step.text ? [{ type: "message" as const, payload: { text: step.text } }] : []),
+        ];
+        if (rows.length === 0) return;
+
+        const stepTokens = step.usage.totalTokens ?? 0;
+        await db.insert(steps).values(
+          rows.map((r, i) => ({
+            runId,
+            seq: ++seq,
+            type: r.type,
+            payload: r.payload,
+            tokens: i === 0 ? stepTokens : 0, // count a turn's tokens once
+          })),
+        );
+        console.log(`[worker] step: ${rows.map((r) => r.type).join(", ")}`);
+      },
+    });
+    const tokens = result.totalUsage.totalTokens ?? 0; // ALL turns, not just the last
+    console.log(`[worker] model answered after ${result.steps.length} turns (${tokens} tokens)`);
+
+    // Finish the run and move the task to Done, together.
     await db.transaction(async (tx) => {
-      await tx.insert(steps).values({
-        runId,
-        seq: 1,
-        type: "message",
-        payload: { text: result.text },
-        tokens,
-      });
       await tx
         .update(runs)
         .set({ status: "succeeded", totalTokens: tokens, endedAt: new Date() })
