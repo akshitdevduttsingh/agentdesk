@@ -5,6 +5,7 @@ import { google } from "@ai-sdk/google";
 import { agents, db, eq, runs, steps, tasks } from "@agentdesk/db";
 import { RUN_QUEUE, type RunJobData } from "@agentdesk/shared";
 import { tools } from "./tools";
+import { startSweeper } from "./sweeper";
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is not set");
@@ -98,18 +99,26 @@ const worker = new Worker<RunJobData>(
 );
 
 // If the processor throws (bad model id, rate limit, no key...), save WHY.
+// If the processor throws (bad model id, rate limit, no key...), save WHY,
+// and put the task back in To do so a human can fix it and run it again.
 worker.on("failed", async (job, err) => {
   if (!job) return;
   console.error(`[worker] run ${job.data.runId} failed:`, err.message);
-  await db
-    .update(runs)
-    .set({ status: "failed", error: err.message, endedAt: new Date() })
-    .where(eq(runs.id, job.data.runId));
+  await db.transaction(async (tx) => {
+    const [run] = await tx
+      .update(runs)
+      .set({ status: "failed", error: err.message, endedAt: new Date() })
+      .where(eq(runs.id, job.data.runId))
+      .returning({ taskId: runs.taskId });
+    if (run) await tx.update(tasks).set({ status: "todo" }).where(eq(tasks.id, run.taskId));
+  });
 });
+const stopSweeper = startSweeper(url);
 
 async function shutdown() {
   console.log("[worker] shutting down...");
   await worker.close();
+  await stopSweeper();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);
