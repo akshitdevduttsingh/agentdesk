@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { and, asc, db, eq, runs, steps, tasks, type Step } from "@agentdesk/db";
 import { requireWorkspace } from "@/lib/require-workspace";
+import { LiveRefresh } from "./live-refresh";
 
 export default function RunPage({ params }: PageProps<"/runs/[id]">) {
   return (
@@ -59,6 +60,9 @@ async function RunTrace({ params }: { params: Promise<{ id: string }> }) {
         {run.status} · {run.model} · {run.totalTokens} tokens
         {seconds && ` · ${seconds}s`}
       </p>
+      {(run.status === "queued" || run.status === "running" || run.status === "awaiting_approval") && (
+        <LiveRefresh runId={run.id} />
+      )}
       {run.error && <p className="mt-3 rounded bg-red-100 p-3 text-red-800">Error: {run.error}</p>}
 
       <ol className="mt-6 flex flex-col gap-3 border-l-2 border-gray-300 pl-4">

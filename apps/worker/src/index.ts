@@ -3,12 +3,20 @@ import { Redis } from "ioredis";
 import { generateText, isStepCount } from "ai";
 import { google } from "@ai-sdk/google";
 import { agents, db, eq, runs, steps, tasks } from "@agentdesk/db";
-import { RUN_QUEUE, type RunJobData } from "@agentdesk/shared";
+import { RUN_QUEUE, runChannel, type RunEvent, type RunJobData } from "@agentdesk/shared";
 import { tools } from "./tools";
 import { startSweeper } from "./sweeper";
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is not set");
+// A separate connection for publishing live-trace events.
+const publisher = new Redis(url);
+
+// Publish AFTER the DB write: the event means "go re-read", so the data
+// must already be there when the browser re-reads.
+async function publish(event: RunEvent) {
+  await publisher.publish(runChannel(event.runId), JSON.stringify(event));
+}
 
 const worker = new Worker<RunJobData>(
   RUN_QUEUE,
@@ -36,7 +44,7 @@ const worker = new Worker<RunJobData>(
       .update(runs)
       .set({ status: "running", startedAt: new Date() })
       .where(eq(runs.id, runId));
-
+    await publish({ type: "status", runId, status: "running" });
     // The agent loop. The SDK calls the model, runs any tools it asks for,
     // feeds the results back, and repeats until the model stops asking
     // (or we hit the step limit).
@@ -77,9 +85,10 @@ const worker = new Worker<RunJobData>(
           })),
         );
         console.log(`[worker] step: ${rows.map((r) => r.type).join(", ")}`);
+        await publish({ type: "step", runId, seq });
       },
     });
-    const tokens = result.totalUsage.totalTokens ?? 0; // ALL turns, not just the last
+    const tokens = result.usage.totalTokens ?? 0; // ALL turns, not just the last
     console.log(`[worker] model answered after ${result.steps.length} turns (${tokens} tokens)`);
 
     // Finish the run and move the task to Done, together.
@@ -90,8 +99,11 @@ const worker = new Worker<RunJobData>(
         .where(eq(runs.id, runId));
       await tx.update(tasks).set({ status: "done" }).where(eq(tasks.id, row.taskId));
     });
+    await publish({ type: "status", runId, status: "succeeded" });
+    console.log(`[worker] finished run ${runId}`);
     console.log(`[worker] finished run ${runId}`);
   },
+
   {
     connection: new Redis(url, { maxRetriesPerRequest: null }),
     concurrency: 1,
@@ -112,6 +124,7 @@ worker.on("failed", async (job, err) => {
       .returning({ taskId: runs.taskId });
     if (run) await tx.update(tasks).set({ status: "todo" }).where(eq(tasks.id, run.taskId));
   });
+  await publish({ type: "status", runId: job.data.runId, status: "failed" });
 });
 const stopSweeper = startSweeper(url);
 
@@ -119,6 +132,7 @@ async function shutdown() {
   console.log("[worker] shutting down...");
   await worker.close();
   await stopSweeper();
+  await publisher.quit();
   process.exit(0);
 }
 process.on("SIGINT", shutdown);
