@@ -5,7 +5,15 @@ import type { TaskStatus } from "@agentdesk/db";
 import { updateTaskStatus } from "./actions";
 import { COLUMNS } from "./columns";
 
-export function StatusSelect({ taskId, status }: { taskId: string; status: TaskStatus }) {
+export function StatusSelect({
+  taskId,
+  status,
+  className = "mt-2 w-full rounded border p-1 text-sm disabled:opacity-50",
+}: {
+  taskId: string;
+  status: TaskStatus;
+  className?: string;
+}) {
   // isPending is true while the server is saving → we disable the dropdown.
   const [isPending, startTransition] = useTransition();
 
@@ -19,7 +27,7 @@ export function StatusSelect({ taskId, status }: { taskId: string; status: TaskS
           await updateTaskStatus(taskId, next);
         });
       }}
-      className="mt-2 w-full rounded border p-1 text-sm disabled:opacity-50"
+      className={className}
     >
       {COLUMNS.map((column) => (
         <option key={column.status} value={column.status}>

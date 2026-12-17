@@ -100,22 +100,36 @@ async function Board() {
               </h2>
               <ul className="flex flex-col gap-2">
                 {columnTasks.map((task) => (
-                   <li key={task.id} className="rounded bg-white p-2 shadow-sm">
-                    <p>{task.title}</p>
+                  <li key={task.id} className="rounded-xl border-2 border-gray-300 bg-white p-3 shadow-sm">
+                    {/* Top box: the question / task */}
+                    <div className="rounded-lg border border-gray-300 px-3 py-2 text-center font-medium">
+                      {task.title}
+                    </div>
                     {task.agentId && (
-                      <p className="text-xs opacity-60">
+                      <p className="mt-2 text-center text-xs opacity-60">
                         🤖 {agentRows.find((agent) => agent.id === task.agentId)?.name ?? "Deleted agent"}
                       </p>
                     )}
-                      {latestRun.has(task.id) && (
-                      <Link
-                        href={`/runs/${latestRun.get(task.id)}`}
-                        className="block text-xs text-blue-600 underline"
-                      >
-                        View run →
-                      </Link>
-                    )}
-                    <StatusSelect taskId={task.id} status={task.status} />
+                    {/* Bottom row: View run box + status box, side by side */}
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                      {latestRun.has(task.id) ? (
+                        <Link
+                          href={`/runs/${latestRun.get(task.id)}`}
+                          className="flex items-center justify-center rounded-lg border border-gray-300 px-2 py-1 hover:bg-gray-50"
+                        >
+                          View run →
+                        </Link>
+                      ) : (
+                        <span className="flex items-center justify-center rounded-lg border border-dashed border-gray-300 px-2 py-1 opacity-50">
+                          No run yet
+                        </span>
+                      )}
+                      <StatusSelect
+                        taskId={task.id}
+                        status={task.status}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-center disabled:opacity-50"
+                      />
+                    </div>
                     {task.status === "todo" && <RunWithAgent taskId={task.id} agents={agentOptions} />}
                   </li>
                 ))}
