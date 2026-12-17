@@ -17,4 +17,8 @@ export function runChannel(runId: string) {
 // the DB stays the single source of truth.
 export type RunEvent =
   | { type: "step"; runId: string; seq: number }
-  | { type: "status"; runId: string; status: "running" | "succeeded" | "failed" };
+  | {
+    type: "status";
+    runId: string;
+    status: "running" | "awaiting_approval" | "succeeded" | "failed";
+  };

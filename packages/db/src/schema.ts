@@ -199,7 +199,10 @@ export const runs = pgTable(
     // Copied from the agent when the run starts: a snapshot of what was used.
     model: text("model").notNull(),
     totalTokens: integer("total_tokens").notNull().default(0),
-    error: text("error"), // why it failed, if it did
+    error: text("error"), //// why it failed, if it did
+    // The conversation with the model so far. Saved when the run pauses for
+    // approval, loaded again to resume. Null until the first pause.
+    messages: jsonb("messages").$type<unknown[]>(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     ...timestamps,
@@ -238,6 +241,31 @@ export const steps = pgTable(
   // "steps of run X in order" fast, since a unique rule creates an index.
   (t) => [unique("steps_run_seq_unique").on(t.runId, t.seq)],
 );
+// ---------------------------------------------------------------------------
+// approvals: a risky tool call waiting for (or decided by) a human.
+// One row per request; the decision is saved forever (who + when).
+// ---------------------------------------------------------------------------
+export const approvalStatus = pgEnum("approval_status", ["pending", "approved", "rejected"]);
+
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    approvalId: text("approval_id").notNull(), // the AI SDK's id for this request
+    toolCallId: text("tool_call_id").notNull(),
+    toolName: text("tool_name").notNull(),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull().default({}),
+    status: approvalStatus("status").notNull().default("pending"),
+    // Who decided. If that user is deleted, keep the record (set null).
+    decidedBy: text("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamps.createdAt,
+  },
+  (t) => [index("approvals_run_idx").on(t.runId)],
+);
 
 // Row types inferred from the tables, for use across the app.
 export type User = typeof users.$inferSelect;
@@ -249,3 +277,4 @@ export type TaskStatus = (typeof taskStatus.enumValues)[number];
 export type Run = typeof runs.$inferSelect;
 export type Step = typeof steps.$inferSelect;
 export type RunStatus = (typeof runStatus.enumValues)[number];
+export type Approval = typeof approvals.$inferSelect;

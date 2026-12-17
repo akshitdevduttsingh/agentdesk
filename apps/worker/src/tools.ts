@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { db, tasks } from "@agentdesk/db";
 
 // Some public APIs (Wikipedia, GitHub) reject requests with no User-Agent.
 const USER_AGENT = "AgentDesk/0.1 (portfolio project)";
@@ -72,6 +73,26 @@ export const githubRead = tool({
     };
   },
 });
+// Build the tool set for ONE run. create_task needs to know which workspace
+// it writes to, so tools are made per run instead of being one fixed object.
+export function makeTools(ctx: { workspaceId: string }) {
+  const createTask = tool({
+    description:
+      "Add a new task card to the user's board, in the To do column. Use it when the user asks you to create, add or plan tasks.",
+    inputSchema: z.object({
+      title: z.string().min(1).max(200).describe("Short task title, e.g. 'Write the README'"),
+    }),
+    // RISKY: this changes the user's data. The worker gates it behind a human
+    // approval (agents.risky_tools), so this only runs after "Approve".
+    execute: async ({ title }) => {
+      const [task] = await db
+        .insert(tasks)
+        .values({ workspaceId: ctx.workspaceId, title })
+        .returning({ id: tasks.id });
+      return { created: true, taskId: task?.id, title };
+    },
+  });
 
-// The keys are the tool names the model sees. They match agents.tools in the DB.
-export const tools = { web_search: webSearch, github_read: githubRead };
+  // The keys are the tool names the model sees (and agents.tools stores).
+  return { web_search: webSearch, github_read: githubRead, create_task: createTask };
+}

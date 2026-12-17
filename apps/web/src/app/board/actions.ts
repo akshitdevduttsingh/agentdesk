@@ -50,8 +50,9 @@ export async function createAgent(formData: FormData) {
     workspaceId: workspace.id,
     name,
     model,
-    // The 2 Core tools (we'll build them on Day 10).
-    tools: ["web_search", "github_read"],
+    // Read-only tools run freely. create_task changes data → needs approval.
+    tools: ["web_search", "github_read", "create_task"],
+    riskyTools: ["create_task"],
     systemPrompt: "You are a helpful assistant that completes tasks step by step.",
   });
 

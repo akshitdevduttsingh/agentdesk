@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { and, asc, db, eq, runs, steps, tasks, type Step } from "@agentdesk/db";
+import { and, approvals, asc, db, eq, runs, steps, tasks, type Step } from "@agentdesk/db";
 import { requireWorkspace } from "@/lib/require-workspace";
 import { LiveRefresh } from "./live-refresh";
+import { decideApproval } from "./action";
 
 export default function RunPage({ params }: PageProps<"/runs/[id]">) {
   return (
@@ -47,6 +48,10 @@ async function RunTrace({ params }: { params: Promise<{ id: string }> }) {
   if (!run) notFound();
 
   const trace = await db.select().from(steps).where(eq(steps.runId, run.id)).orderBy(asc(steps.seq));
+  const pending = await db
+    .select()
+    .from(approvals)
+    .where(and(eq(approvals.runId, run.id), eq(approvals.status, "pending")));
 
   const seconds =
     run.startedAt && run.endedAt
@@ -64,6 +69,27 @@ async function RunTrace({ params }: { params: Promise<{ id: string }> }) {
         <LiveRefresh runId={run.id} />
       )}
       {run.error && <p className="mt-3 rounded bg-red-100 p-3 text-red-800">Error: {run.error}</p>}
+        {pending.map((approval) => (
+        <div
+          key={approval.id}
+          className="mt-4 rounded border-2 border-amber-400 bg-amber-50 p-4 text-gray-900">
+          <p className="font-semibold">
+            ⚠️ The agent wants to run <code>{approval.toolName}</code>
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded bg-white p-2 text-xs">
+            {JSON.stringify(approval.input, null, 2)}
+          </pre>
+          <div className="mt-3 flex gap-2">
+            {/* .bind pre-fills the arguments: each button sends its own decision */}
+            <form action={decideApproval.bind(null, approval.id, true)}>
+              <button className="rounded bg-green-600 px-4 py-1 text-white">Approve</button>
+            </form>
+            <form action={decideApproval.bind(null, approval.id, false)}>
+              <button className="rounded bg-red-600 px-4 py-1 text-white">Deny</button>
+            </form>
+          </div>
+        </div>
+      ))}
 
       <ol className="mt-6 flex flex-col gap-3 border-l-2 border-gray-300 pl-4">
         {trace.map((step) => (

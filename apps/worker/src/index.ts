@@ -1,14 +1,15 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { generateText, isStepCount } from "ai";
+import { generateText, isStepCount, type ModelMessage } from "ai";
 import { google } from "@ai-sdk/google";
-import { agents, db, eq, runs, steps, tasks } from "@agentdesk/db";
+import { agents, approvals, db, desc, eq, runs, steps, tasks } from "@agentdesk/db";
 import { RUN_QUEUE, runChannel, type RunEvent, type RunJobData } from "@agentdesk/shared";
-import { tools } from "./tools";
+import { makeTools } from "./tools";
 import { startSweeper } from "./sweeper";
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is not set");
+
 // A separate connection for publishing live-trace events.
 const publisher = new Redis(url);
 
@@ -20,19 +21,27 @@ async function publish(event: RunEvent) {
 
 const worker = new Worker<RunJobData>(
   RUN_QUEUE,
+  // The same job handles a fresh run AND a resumed one: it always continues
+  // from whatever conversation is saved on the run.
   async (job) => {
     const { runId } = job.data;
     console.log(`[worker] picked up run ${runId}`);
 
-    // Load everything the run needs, in ONE query, from the source of truth.
-    // leftJoin on agents: the agent may have been deleted (agent_id set null).
+    // Everything the run needs, in ONE query. leftJoin on agents: the agent
+    // may have been deleted (agent_id set null).
     const [row] = await db
       .select({
         model: runs.model,
+        messages: runs.messages,
+        startedAt: runs.startedAt,
+        totalTokens: runs.totalTokens,
         taskId: runs.taskId,
+        workspaceId: tasks.workspaceId,
         title: tasks.title,
         description: tasks.description,
         systemPrompt: agents.systemPrompt,
+        agentTools: agents.tools,
+        riskyTools: agents.riskyTools,
       })
       .from(runs)
       .innerJoin(tasks, eq(tasks.id, runs.taskId))
@@ -40,77 +49,163 @@ const worker = new Worker<RunJobData>(
       .where(eq(runs.id, runId));
     if (!row) throw new Error(`Run ${runId} not found`);
 
+    // On a resume, keep the ORIGINAL start time.
     await db
       .update(runs)
-      .set({ status: "running", startedAt: new Date() })
+      .set({ status: "running", startedAt: row.startedAt ?? new Date() })
       .where(eq(runs.id, runId));
     await publish({ type: "status", runId, status: "running" });
-    // The agent loop. The SDK calls the model, runs any tools it asks for,
-    // feeds the results back, and repeats until the model stops asking
-    // (or we hit the step limit).
-    let seq = 0; // step number within this run: 1, 2, 3...
+
+    // Fresh run: start the conversation from the task. Resumed run: continue
+    // the saved conversation (it already ends with the human's decision).
+    const prompt = row.description ? `${row.title}\n\n${row.description}` : row.title;
+    const messages: ModelMessage[] =
+      (row.messages as ModelMessage[] | null) ?? [{ role: "user", content: prompt }];
+
+    // Offer ONLY the tools this agent has. Deleted agent → read-only tools.
+    const allowed = row.agentTools ?? ["web_search", "github_read"];
+    const tools = Object.fromEntries(
+      Object.entries(makeTools({ workspaceId: row.workspaceId })).filter(([name]) =>
+        allowed.includes(name),
+      ),
+    );
+    // The gate: every risky tool needs a human "yes" before it runs.
+    const risky = row.riskyTools ?? [];
+    const toolApproval = Object.fromEntries(risky.map((name) => [name, "user-approval" as const]));
+
+    // Continue numbering after the steps saved before a pause.
+    const [last] = await db
+      .select({ seq: steps.seq })
+      .from(steps)
+      .where(eq(steps.runId, runId))
+      .orderBy(desc(steps.seq))
+      .limit(1);
+    let seq = last?.seq ?? 0;
+
+    // Save trace rows (with the next seq numbers), then tell the browser.
+    async function saveSteps(
+      rows: {
+        type: "tool_call" | "tool_result" | "message" | "approval_request";
+        payload: Record<string, unknown>;
+      }[],
+      tokens = 0,
+    ) {
+      if (rows.length === 0) return;
+      await db.insert(steps).values(
+        rows.map((r, i) => ({
+          runId,
+          seq: ++seq,
+          type: r.type,
+          payload: r.payload,
+          tokens: i === 0 ? tokens : 0, // count a turn's tokens once
+        })),
+      );
+      console.log(`[worker] step: ${rows.map((r) => r.type).join(", ")}`);
+      await publish({ type: "step", runId, seq });
+    }
+
     const result = await generateText({
       model: google(row.model),
       instructions:
         row.systemPrompt ||
         "You are a helpful agent. Use your tools to find facts before answering.",
-      prompt: row.description ? `${row.title}\n\n${row.description}` : row.title,
+      messages,
       tools,
+      toolApproval,
       stopWhen: isStepCount(8), // hard cap: never loop forever, never burn the quota
 
-      // Runs after EACH loop turn. We save the trace as it happens, not at the
-      // end, so a crash halfway still leaves every step up to that point.
+      // After EACH loop turn: save what happened, as it happens.
       onStepEnd: async (step) => {
-        const rows = [
-          ...step.toolCalls.map((call) => ({
-            type: "tool_call" as const,
-            payload: { toolName: call.toolName, input: call.input },
-          })),
-          ...step.toolResults.map((res) => ({
-            type: "tool_result" as const,
-            payload: { toolName: res.toolName, output: res.output },
-          })),
-          ...(step.text ? [{ type: "message" as const, payload: { text: step.text } }] : []),
-        ];
-        if (rows.length === 0) return;
-
-        const stepTokens = step.usage.totalTokens ?? 0;
-        await db.insert(steps).values(
-          rows.map((r, i) => ({
-            runId,
-            seq: ++seq,
-            type: r.type,
-            payload: r.payload,
-            tokens: i === 0 ? stepTokens : 0, // count a turn's tokens once
-          })),
+        await saveSteps(
+          [
+            ...step.toolCalls.map((call) => ({
+              type: "tool_call" as const,
+              payload: { toolName: call.toolName, input: call.input },
+            })),
+            ...step.toolResults.map((res) => ({
+              type: "tool_result" as const,
+              payload: { toolName: res.toolName, output: res.output },
+            })),
+            ...(step.text ? [{ type: "message" as const, payload: { text: step.text } }] : []),
+          ],
+          step.usage.totalTokens ?? 0,
         );
-        console.log(`[worker] step: ${rows.map((r) => r.type).join(", ")}`);
-        await publish({ type: "step", runId, seq });
+      },
+
+      // An APPROVED risky tool runs at the start of the resumed call, before
+      // any loop turn, so onStepEnd never sees it. Save its result here.
+      onToolExecutionEnd: async ({ toolCall, toolOutput }) => {
+        if (!risky.includes(toolCall.toolName)) return;
+        await saveSteps([
+          {
+            type: "tool_result",
+            payload:
+              toolOutput.type === "tool-result"
+                ? { toolName: toolCall.toolName, output: toolOutput.output }
+                : { toolName: toolCall.toolName, error: String(toolOutput.error) },
+          },
+        ]);
       },
     });
-    const tokens = result.usage.totalTokens ?? 0; // ALL turns, not just the last
-    console.log(`[worker] model answered after ${result.steps.length} turns (${tokens} tokens)`);
 
-    // Finish the run and move the task to Done, together.
+    const tokens = row.totalTokens + (result.usage.totalTokens ?? 0); // add to earlier parts
+    const allMessages = [...messages, ...result.response.messages];
+
+    // Did the loop stop because a risky tool is waiting for a human?
+    const requests = result.content.flatMap((part) =>
+      part.type === "tool-approval-request" && !part.isAutomatic ? [part] : [],
+    );
+
+    if (requests.length > 0) {
+      // PAUSE: save everything needed to continue later, then END the job.
+      // The worker is free for other runs while the human decides.
+      await saveSteps(
+        requests.map((r) => ({
+          type: "approval_request" as const,
+          payload: { toolName: r.toolCall.toolName, input: r.toolCall.input },
+        })),
+      );
+      await db.transaction(async (tx) => {
+        await tx.insert(approvals).values(
+          requests.map((r) => ({
+            runId,
+            approvalId: r.approvalId,
+            toolCallId: r.toolCall.toolCallId,
+            toolName: r.toolCall.toolName,
+            input: r.toolCall.input as Record<string, unknown>,
+          })),
+        );
+        await tx
+          .update(runs)
+          .set({ status: "awaiting_approval", messages: allMessages, totalTokens: tokens })
+          .where(eq(runs.id, runId));
+        await tx.update(tasks).set({ status: "needs_approval" }).where(eq(tasks.id, row.taskId));
+      });
+      await publish({ type: "status", runId, status: "awaiting_approval" });
+      console.log(`[worker] run ${runId} paused for approval`);
+      return;
+    }
+
+    // DONE: finish the run and move the task to Done, together.
     await db.transaction(async (tx) => {
       await tx
         .update(runs)
-        .set({ status: "succeeded", totalTokens: tokens, endedAt: new Date() })
+        .set({ status: "succeeded", messages: allMessages, totalTokens: tokens, endedAt: new Date() })
         .where(eq(runs.id, runId));
       await tx.update(tasks).set({ status: "done" }).where(eq(tasks.id, row.taskId));
     });
     await publish({ type: "status", runId, status: "succeeded" });
     console.log(`[worker] finished run ${runId}`);
-    console.log(`[worker] finished run ${runId}`);
   },
-
   {
     connection: new Redis(url, { maxRetriesPerRequest: null }),
     concurrency: 1,
+    // Delete finished jobs right away, so the SAME jobId (= run id) can be
+    // queued again when the run resumes after an approval.
+    removeOnComplete: { count: 0 },
   },
 );
 
-// If the processor throws (bad model id, rate limit, no key...), save WHY.
 // If the processor throws (bad model id, rate limit, no key...), save WHY,
 // and put the task back in To do so a human can fix it and run it again.
 worker.on("failed", async (job, err) => {
@@ -126,8 +221,10 @@ worker.on("failed", async (job, err) => {
   });
   await publish({ type: "status", runId: job.data.runId, status: "failed" });
 });
+
 const stopSweeper = startSweeper(url);
 
+// Graceful shutdown: on Ctrl+C, finish the current job before exiting.
 async function shutdown() {
   console.log("[worker] shutting down...");
   await worker.close();
