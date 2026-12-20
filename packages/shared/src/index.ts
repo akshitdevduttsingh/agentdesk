@@ -12,6 +12,12 @@ export type RunJobData = {
 export function runChannel(runId: string) {
   return `run:${runId}`;
 }
+// The board contract: the worker ALSO publishes every status change on the
+// run's workspace channel, so an open board can refresh itself. One channel
+// per workspace = a browser only ever hears about its own workspace.
+export function workspaceChannel(workspaceId: string) {
+  return `workspace:${workspaceId}`;
+}
 
 // A "something changed, go re-read" ping. It carries no step data:
 // the DB stays the single source of truth.

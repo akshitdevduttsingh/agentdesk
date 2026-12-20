@@ -1,7 +1,7 @@
-import { Redis } from "ioredis";
 import { and, db, eq, runs, tasks } from "@agentdesk/db";
 import { runChannel } from "@agentdesk/shared";
 import { auth } from "@/lib/auth";
+import { channelStream } from "@/lib/sse";
 import { getUserWorkspace } from "@/lib/workspaces";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,48 +26,5 @@ export async function GET(request: Request, ctx: RouteContext<"/api/runs/[id]/ev
     .where(and(eq(runs.id, id), eq(tasks.workspaceId, workspace.id)));
   if (!run) return new Response("Not found", { status: 404 });
 
-  const url = process.env.REDIS_URL;
-  if (!url) return new Response("REDIS_URL is not set", { status: 500 });
-
-  // One subscriber connection per open page. A subscribed connection can
-  // only listen, so it can't be shared with the queue.
-  const subscriber = new Redis(url);
-  const encoder = new TextEncoder();
-  let closed = false;
-
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      // SSE format: "data: <text>" followed by a blank line = one event.
-      const write = (text: string) => {
-        if (!closed) controller.enqueue(encoder.encode(text));
-      };
-
-      subscriber.on("message", (_channel, message) => write(`data: ${message}\n\n`));
-      await subscriber.subscribe(runChannel(run.id));
-
-      // Tell the browser we're listening. Anything that happened BEFORE this
-      // moment was missed, so the browser re-reads once on "ready".
-      write(`data: ${JSON.stringify({ type: "ready" })}\n\n`);
-
-      // Proxies cut "silent" connections. A comment line (starts with ":")
-      // every 25s keeps it alive; EventSource ignores it.
-      const ping = setInterval(() => write(": ping\n\n"), 25_000);
-
-      // Tab closed / navigated away → stop listening and free the connection.
-      request.signal.addEventListener("abort", () => {
-        closed = true;
-        clearInterval(ping);
-        void subscriber.quit();
-        controller.close();
-      });
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
+  return channelStream(request, runChannel(run.id));
 }

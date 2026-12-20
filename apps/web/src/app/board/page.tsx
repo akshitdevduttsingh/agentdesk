@@ -7,6 +7,7 @@ import { agents, asc, db, desc, runs, eq, tasks } from "@agentdesk/db";
 import { createAgent, createTask } from "./actions";
 import { MODELS } from "./models";
 import { RunWithAgent } from "./run-with-agent";
+import { LiveBoard } from "./live-board";
 
 export default function BoardPage() {
   return (
@@ -51,6 +52,11 @@ async function Board() {
   return (
     <>
       <h1 className="mb-6 text-2xl font-semibold">{workspace.name}</h1>
+      {/* Listen while a run is in flight: working OR waiting for a human (the
+          approval may come from another tab). Idle boards keep no stream open. */}
+      {rows.some((task) => task.status === "running" || task.status === "needs_approval") && (
+        <LiveBoard />
+      )}
       <form action={createTask} className="mb-6 flex max-w-md gap-2">
         <input
           name="title"

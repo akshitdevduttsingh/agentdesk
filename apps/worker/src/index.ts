@@ -3,7 +3,7 @@ import { Redis } from "ioredis";
 import { generateText, isStepCount, type ModelMessage } from "ai";
 import { google } from "@ai-sdk/google";
 import { agents, approvals, db, desc, eq, runs, steps, tasks } from "@agentdesk/db";
-import { RUN_QUEUE, runChannel, type RunEvent, type RunJobData } from "@agentdesk/shared";
+import { RUN_QUEUE, runChannel, workspaceChannel, type RunEvent, type RunJobData } from "@agentdesk/shared";
 import { makeTools } from "./tools";
 import { startSweeper } from "./sweeper";
 
@@ -15,8 +15,11 @@ const publisher = new Redis(url);
 
 // Publish AFTER the DB write: the event means "go re-read", so the data
 // must already be there when the browser re-reads.
-async function publish(event: RunEvent) {
-  await publisher.publish(runChannel(event.runId), JSON.stringify(event));
+async function publish(event: RunEvent, workspaceId?: string) {
+  const message = JSON.stringify(event);
+  await publisher.publish(runChannel(event.runId), message);
+  // Status changes move the card on the board → tell that workspace's board too.
+  if (workspaceId) await publisher.publish(workspaceChannel(workspaceId), message);
 }
 
 const worker = new Worker<RunJobData>(
@@ -54,7 +57,7 @@ const worker = new Worker<RunJobData>(
       .update(runs)
       .set({ status: "running", startedAt: row.startedAt ?? new Date() })
       .where(eq(runs.id, runId));
-    await publish({ type: "status", runId, status: "running" });
+    await publish({ type: "status", runId, status: "running" }, row.workspaceId);
 
     // Fresh run: start the conversation from the task. Resumed run: continue
     // the saved conversation (it already ends with the human's decision).
@@ -181,7 +184,7 @@ const worker = new Worker<RunJobData>(
           .where(eq(runs.id, runId));
         await tx.update(tasks).set({ status: "needs_approval" }).where(eq(tasks.id, row.taskId));
       });
-      await publish({ type: "status", runId, status: "awaiting_approval" });
+      await publish({ type: "status", runId, status: "awaiting_approval" }, row.workspaceId);
       console.log(`[worker] run ${runId} paused for approval`);
       return;
     }
@@ -194,7 +197,7 @@ const worker = new Worker<RunJobData>(
         .where(eq(runs.id, runId));
       await tx.update(tasks).set({ status: "done" }).where(eq(tasks.id, row.taskId));
     });
-    await publish({ type: "status", runId, status: "succeeded" });
+    await publish({ type: "status", runId, status: "succeeded" }, row.workspaceId);
     console.log(`[worker] finished run ${runId}`);
   },
   {
@@ -211,15 +214,22 @@ const worker = new Worker<RunJobData>(
 worker.on("failed", async (job, err) => {
   if (!job) return;
   console.error(`[worker] run ${job.data.runId} failed:`, err.message);
-  await db.transaction(async (tx) => {
+  // The transaction also hands back the workspace, so we know which board to tell.
+  const workspaceId = await db.transaction(async (tx) => {
     const [run] = await tx
       .update(runs)
       .set({ status: "failed", error: err.message, endedAt: new Date() })
       .where(eq(runs.id, job.data.runId))
       .returning({ taskId: runs.taskId });
-    if (run) await tx.update(tasks).set({ status: "todo" }).where(eq(tasks.id, run.taskId));
+    if (!run) return undefined;
+    const [task] = await tx
+      .update(tasks)
+      .set({ status: "todo" })
+      .where(eq(tasks.id, run.taskId))
+      .returning({ workspaceId: tasks.workspaceId });
+    return task?.workspaceId;
   });
-  await publish({ type: "status", runId: job.data.runId, status: "failed" });
+  await publish({ type: "status", runId: job.data.runId, status: "failed" }, workspaceId);
 });
 
 const stopSweeper = startSweeper(url);
