@@ -18,6 +18,26 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A throwaway Postgres for the tests, started before the steps run and
+    # deleted after. Same user/password/db name as vitest.config.ts expects.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: agentdesk
+          POSTGRES_PASSWORD: agentdesk
+          POSTGRES_DB: agentdesk_test
+        ports: ["5432:5432"]
+        # Don't start the steps until Postgres actually accepts connections.
+        options: >-
+          --health-cmd "pg_isready -U agentdesk"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
     steps:
       - uses: actions/checkout@v5
       # No version here: it reads "packageManager": "pnpm@12.28.0" from package.json,
@@ -32,4 +52,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm -F @agentdesk/web lint
+      # Build the tables in the empty CI database, then run the tests.
+      - run: pnpm db:migrate
+        env:
+          DATABASE_URL: postgres://agentdesk:agentdesk@localhost:5432/agentdesk_test
       - run: pnpm test
