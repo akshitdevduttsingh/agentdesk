@@ -41,6 +41,7 @@ Why each piece was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 - **Idempotent jobs.** A run's job id is the run id, so the same run can't be queued twice. A sweeper re-queues runs stuck in `queued` (e.g. if Redis was down at the wrong moment). ([sweeper](apps/worker/src/sweeper.ts))
 - **Enqueue after commit.** The run row is written in a transaction first, and the job is added only after the commit, so the worker never picks up a run that doesn't exist yet.
 - **One live channel per workspace.** The server picks the Redis channel from the user's session, so a browser can only ever hear its own workspace. The board only keeps a stream open while a run is in flight. ([SSE helper](apps/web/src/lib/sse.ts))
+- **The security rule is tested.** Which tools an agent gets, and which need approval, is a pure function with its own tests, run in CI on every push. ([policy](apps/worker/src/policy.ts), [tests](apps/worker/src/policy.test.ts))
 - **IDOR checks everywhere.** Every run page and event stream joins back to the task's workspace before returning anything.
 
 ## Measured, not guessed
@@ -71,7 +72,7 @@ Why each piece was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 | AI | Vercel AI SDK with Google Gemini (tool calling, tool approval) |
 | Agent tools | `web_search` (Wikipedia), `github_read` (GitHub REST), `create_task` (risky) |
 | Deploy | Vercel (web), Railway (worker + Redis), Neon (Postgres), all in Singapore |
-| Testing | Vitest + Playwright, *planned (see Status)* |
+| Testing | Vitest (tool policy), GitHub Actions CI: typecheck, lint and tests on every push |
 
 ## Run it locally
 
@@ -125,7 +126,8 @@ docker-compose.yml   Local Postgres and Redis
 | 2 | Agent runs in the background worker and saves its steps | ✅ done |
 | 3 | Live trace, live board and approval gate | ✅ done |
 | 4 | Deployed to production | ✅ done |
-| 4 | Tests in CI, demo GIF and video | ⏳ in progress |
+| 4 | CI with typecheck, lint and tests | ✅ done |
+| 4 | Agent-loop test with a mocked model, demo GIF and video | ⏳ in progress |
 
 ### Later
 Team invites and roles, agent roles (e.g. a read-only researcher), drag-and-drop board, more tools (code sandbox, opening PRs), policy files, running one task on several models and comparing them, record-and-replay testing.
