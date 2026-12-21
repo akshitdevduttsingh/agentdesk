@@ -6,6 +6,7 @@ import { agents, approvals, db, desc, eq, runs, steps, tasks } from "@agentdesk/
 import { RUN_QUEUE, runChannel, workspaceChannel, type RunEvent, type RunJobData } from "@agentdesk/shared";
 import { makeTools } from "./tools";
 import { startSweeper } from "./sweeper";
+import { toolPolicy } from "./policy";
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is not set");
@@ -65,16 +66,19 @@ const worker = new Worker<RunJobData>(
     const messages: ModelMessage[] =
       (row.messages as ModelMessage[] | null) ?? [{ role: "user", content: prompt }];
 
-    // Offer ONLY the tools this agent has. Deleted agent → read-only tools.
-    const allowed = row.agentTools ?? ["web_search", "github_read"];
-    const tools = Object.fromEntries(
-      Object.entries(makeTools({ workspaceId: row.workspaceId })).filter(([name]) =>
-        allowed.includes(name),
-      ),
+    // Which tools this agent may use, and which need a human: see policy.ts.
+    const allTools = makeTools({ workspaceId: row.workspaceId });
+    const policy = toolPolicy(
+      { tools: row.agentTools, riskyTools: row.riskyTools },
+      Object.keys(allTools),
     );
-    // The gate: every risky tool needs a human "yes" before it runs.
-    const risky = row.riskyTools ?? [];
-    const toolApproval = Object.fromEntries(risky.map((name) => [name, "user-approval" as const]));
+    const tools = Object.fromEntries(
+      Object.entries(allTools).filter(([name]) => policy.allowed.includes(name)),
+    );
+    // The gate: every risky tool the agent has must wait for a human "yes".
+    const toolApproval = Object.fromEntries(
+      policy.needsApproval.map((name) => [name, "user-approval" as const]),
+    );
 
     // Continue numbering after the steps saved before a pause.
     const [last] = await db
@@ -138,7 +142,7 @@ const worker = new Worker<RunJobData>(
       // An APPROVED risky tool runs at the start of the resumed call, before
       // any loop turn, so onStepEnd never sees it. Save its result here.
       onToolExecutionEnd: async ({ toolCall, toolOutput }) => {
-        if (!risky.includes(toolCall.toolName)) return;
+        if (!policy.needsApproval.includes(toolCall.toolName)) return;
         await saveSteps([
           {
             type: "tool_result",

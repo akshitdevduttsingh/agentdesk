@@ -7,6 +7,7 @@
     "dev:worker": "pnpm --filter @agentdesk/worker dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:generate": "pnpm --filter @agentdesk/db db:generate",
