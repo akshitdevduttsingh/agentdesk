@@ -47,6 +47,7 @@ Why each piece was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 - **BullMQ is chatty:** with zero jobs, the worker sent about **40 Redis commands a minute** (Lua scripts and polling). That's why Redis runs on uptime-billed Railway instead of a per-command plan.
 - **A run with one approval costs about 750 tokens** on Gemini 3.5 Flash-Lite.
+- **The worker doesn't sleep on Railway's free plan:** after 22 hours with no jobs, a run was picked up **1.4 s** after the click and finished in **2.6 s** (one Wikipedia search, 1,038 tokens).
 - **Neon's pooler works with postgres.js prepared statements.** Sign-up and agent runs went through the pooled connection with no `prepare: false`; tested in production instead of copying a setting.
 
 ## Problems I hit while deploying
