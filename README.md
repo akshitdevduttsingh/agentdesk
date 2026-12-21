@@ -1,61 +1,95 @@
 # AgentDesk
 
-**A control room for AI agents.** Assign tasks to agents on a board, watch every step they take stream live, and approve risky actions before they run.
+**A control room for AI agents.** Assign tasks to agents on a board, watch every step they take stream in live, and approve risky actions before they run.
 
-> 🚧 **Work in progress**: built in public over 4 weeks (started 9 Dec 2026). See [Status](#status).
-
-<!-- TODO: replace with a GIF of the demo once the live trace works -->
+<!-- TODO: add the live demo link here once the repo is public -->
+<!-- TODO: add a GIF of the demo flow here -->
 
 ## The demo in 60 seconds
 
-1. Create a task and assign it to an agent.
-2. The agent starts working in the background. Each thought and tool call appears **live** in a timeline.
-3. The agent tries a **risky** action and **stops to ask permission**.
-4. You click **Approve**, and it carries on.
+1. Create a task, pick an agent, click **Run**.
+2. The card moves to **Running** on its own. The agent works in a background worker, and every tool call and answer appears **live** in the run's timeline.
+3. The agent wants to do something **risky** (here: write a new card to your board). It **pauses** and the card moves to **Needs approval**.
+4. You click **Approve** or **Deny**. The run resumes from exactly where it stopped, and the board updates without a refresh.
 
-## Features
+## Architecture
 
-### Core (in progress)
-- **Sign-up and workspace**: email sign-up; each user gets a workspace.
-- **Task board**: To do / Running / Needs approval / Done.
-- **AI agent with tools**: an LLM with tool calling (web search, read a GitHub repo).
-- **Background worker and job queue**: agent runs happen outside the web server, so they can take minutes.
-- **Live trace**: every step streams to the browser in real time.
-- **Approval gate**: tools marked risky pause the run until a human approves or rejects.
+```mermaid
+flowchart LR
+  B[Browser] -->|pages and Server Actions| W[Next.js on Vercel]
+  W -->|read and write| P[(Postgres on Neon)]
+  W -->|enqueue run| Q[(Redis on Railway)]
+  Q -->|job| K[Worker on Railway]
+  K -->|agent loop| G[Gemini and tools]
+  K -->|save every step| P
+  K -->|publish events| Q
+  Q -->|pub/sub| W
+  W -->|Server-Sent Events| B
+```
 
-### Later
-Team invites and roles, drag-and-drop board, more tools (code sandbox, opening PRs), pause/edit/resume, policy files, multiplayer presence, running one task on several models and comparing them, record-and-replay testing.
+- The **web app** never runs an agent. It saves the run, puts a job on the queue and returns at once.
+- The **worker** is a long-running process: it takes jobs, runs the agent loop, saves each step to Postgres and publishes a small "something changed" event on Redis.
+- The browser listens over **SSE**, and on each event it re-reads the page from the database ("notify, then refetch"). Postgres stays the single source of truth.
+
+Why each piece was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+## Engineering highlights
+
+- **Pause by saving, resume by reloading.** When a risky tool needs approval, the worker saves the whole model conversation to the run and finishes the job. Approving appends the decision and re-queues the same run. A human can take hours to decide without holding a worker. ([worker](apps/worker/src/index.ts), [decision](apps/web/src/app/runs/%5Bid%5D/action.ts))
+- **No double decisions.** The approval row is locked with `SELECT … FOR UPDATE` inside a transaction, so two fast clicks (or two tabs) can't both approve.
+- **Least privilege for agents.** Each agent row lists the tools it may use and which of them are risky. The model chooses *what* to do; the code decides *what it's allowed* to do, and the workspace a tool writes to is loaded from the run in the database, never taken from the model. ([tools](apps/worker/src/tools.ts))
+- **Idempotent jobs.** A run's job id is the run id, so the same run can't be queued twice. A sweeper re-queues runs stuck in `queued` (e.g. if Redis was down at the wrong moment). ([sweeper](apps/worker/src/sweeper.ts))
+- **Enqueue after commit.** The run row is written in a transaction first, and the job is added only after the commit, so the worker never picks up a run that doesn't exist yet.
+- **One live channel per workspace.** The server picks the Redis channel from the user's session, so a browser can only ever hear its own workspace. The board only keeps a stream open while a run is in flight. ([SSE helper](apps/web/src/lib/sse.ts))
+- **IDOR checks everywhere.** Every run page and event stream joins back to the task's workspace before returning anything.
+
+## Measured, not guessed
+
+- **BullMQ is chatty:** with zero jobs, the worker sent about **40 Redis commands a minute** (Lua scripts and polling). That's why Redis runs on uptime-billed Railway instead of a per-command plan.
+- **A run with one approval costs about 750 tokens** on Gemini 3.5 Flash-Lite.
+- **Neon's pooler works with postgres.js prepared statements.** Sign-up and agent runs went through the pooled connection with no `prepare: false`; tested in production instead of copying a setting.
+
+## Problems I hit while deploying
+
+- **Worked locally, would crash in production:** the worker runs TypeScript with `tsx`, which was in `devDependencies`. Hosts that skip dev dependencies would fail with `tsx: not found`. Moved it to `dependencies`.
+- **Private networking is per project:** Railway put the worker in a separate project from Redis, so they couldn't talk privately. Rebuilt it inside one project.
+- **The web app is outside Railway's network:** Vercel reaches Redis through a TCP proxy with the password, while the worker uses the private address.
+- **A deploy that never happened:** Vercel skips commits that don't touch the app's folder, so an empty commit was "canceled". A manual redeploy fixed it.
+- **"Invalid origin" on sign-in:** every Vercel deployment gets its own URL, but auth checks the request's origin against one base URL. It has to be the stable production domain.
 
 ## Tech stack
 
 | Layer | Choice |
 |---|---|
 | Language | TypeScript (strict) everywhere |
-| Web app | Next.js 16 (App Router), React 19, Tailwind CSS |
-| Database | PostgreSQL + Drizzle ORM |
-| Auth | Better Auth |
+| Web app | Next.js 16 (App Router, Server Actions), React 19, Tailwind CSS |
+| Database | PostgreSQL + Drizzle ORM, migrations committed to git |
+| Auth | Better Auth (email and password) |
 | Background jobs | BullMQ on Redis |
 | Live updates | Server-Sent Events + Redis pub/sub |
-| AI | Vercel AI SDK |
-| Testing | Vitest, Playwright |
-| Deploy | Vercel (web), Railway (worker), Neon (Postgres), Upstash (Redis) |
-
-How the pieces fit together, and why each was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+| AI | Vercel AI SDK with Google Gemini (tool calling, tool approval) |
+| Agent tools | `web_search` (Wikipedia), `github_read` (GitHub REST), `create_task` (risky) |
+| Deploy | Vercel (web), Railway (worker + Redis), Neon (Postgres), all in Singapore |
+| Testing | Vitest + Playwright, *planned (see Status)* |
 
 ## Run it locally
 
-**You need:** Node.js 26+, pnpm 12, Docker Desktop.
+**You need:** Node.js 26+, pnpm 12, Docker Desktop, and a free Gemini API key from Google AI Studio.
 
 ```bash
 git clone <this-repo-url> agentdesk
 cd agentdesk
 pnpm install
-cp .env.example .env      # local database and Redis addresses
+cp .env.example .env      # then fill in the values (see below)
 pnpm db:up                # start Postgres and Redis in Docker
 pnpm db:migrate           # create the database tables
 pnpm dev                  # web app on http://localhost:3000
 pnpm dev:worker           # background worker (second terminal)
 ```
+
+In `.env`, keep the local `DATABASE_URL` and `REDIS_URL`, set `BETTER_AUTH_SECRET` to a random string (`openssl rand -base64 32`), and add your `GOOGLE_GENERATIVE_AI_API_KEY`.
+
+Then sign up, add an agent, add a task like `Create a task called "Write tests"` and click **Run**.
 
 ### Useful commands
 
@@ -73,11 +107,12 @@ pnpm dev:worker           # background worker (second terminal)
 
 ```
 apps/
-  web/        Next.js app: pages, API routes, the board and live trace UI
-  worker/     Background worker: job queue consumer and the agent loop
+  web/        Next.js app: board, run pages, Server Actions, SSE routes
+  worker/     Background worker: queue consumer, agent loop, tools, sweeper
 packages/
-  db/         Database schema (Drizzle) and migrations
-  shared/     Types shared by web and worker (e.g. the agent event type)
+  db/         Drizzle schema and migrations
+  shared/     The contract between web and worker: queue name, job data,
+              Redis channel names, live event types
 docker-compose.yml   Local Postgres and Redis
 ```
 
@@ -86,10 +121,14 @@ docker-compose.yml   Local Postgres and Redis
 | Week | Goal | |
 |---|---|---|
 | 1 | Sign-up, workspace, task board saved to Postgres | ✅ done |
-| 2 | Agent runs in the background worker and saves its steps | ⏳ |
-| 3 | Live trace and approval gate | ⏳ |
-| 4 | Deployed demo, tests in CI | ⏳ |
+| 2 | Agent runs in the background worker and saves its steps | ✅ done |
+| 3 | Live trace, live board and approval gate | ✅ done |
+| 4 | Deployed to production | ✅ done |
+| 4 | Tests in CI, demo GIF and video | ⏳ in progress |
+
+### Later
+Team invites and roles, agent roles (e.g. a read-only researcher), drag-and-drop board, more tools (code sandbox, opening PRs), policy files, running one task on several models and comparing them, record-and-replay testing.
 
 ---
 
-A learning project inspired by the wave of AI agent tooling startups in 2026.
+Built in public over 4 weeks, starting 9 December 2026.
