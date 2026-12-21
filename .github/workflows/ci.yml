@@ -18,9 +18,6 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
     # A throwaway Postgres for the tests, started before the steps run and
     # deleted after. Same user/password/db name as vitest.config.ts expects.
     services:
@@ -37,7 +34,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    steps:
     steps:
       - uses: actions/checkout@v5
       # No version here: it reads "packageManager": "pnpm@12.28.0" from package.json,
