@@ -5,6 +5,7 @@ import { agents, and, db, eq, runs, tasks, taskStatus, type TaskStatus } from "@
 import { requireWorkspace } from "@/lib/require-workspace";
 import { isModelId } from "./models";
 import { runQueue } from "@/lib/queue";
+import { runLimitError } from "@/lib/run-limit";
 
 export async function createTask(formData: FormData) {
   // 1. WHO is asking? Never trust the form for this; use the session.
@@ -58,7 +59,8 @@ export async function createAgent(formData: FormData) {
 
   refresh();
 }
-export async function startRun(taskId: string, agentId: string) {
+// Returns a message to show the user, or null if the run started.
+export async function startRun(taskId: string, agentId: string): Promise<string | null> {
   const { workspace } = await requireWorkspace();
 
   // IDOR checks: the task AND the agent must both be in MY workspace.
@@ -70,7 +72,11 @@ export async function startRun(taskId: string, agentId: string) {
     .select({ id: agents.id, model: agents.model })
     .from(agents)
     .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspace.id)));
-  if (!task || !agent) return;
+  if (!task || !agent) return "Task or agent not found.";
+
+  // Check BEFORE creating anything, so a blocked click leaves no trace.
+  const limitError = await runLimitError(workspace.id);
+  if (limitError) return limitError;
 
   // All or nothing: mark the task running AND create its run.
   // The transaction returns the new run so we know its id.
@@ -89,19 +95,25 @@ export async function startRun(taskId: string, agentId: string) {
       .returning({ id: runs.id });
     return created;
   });
-  if (!run) return;
+  if (!run) return "Could not start the run. Please try again.";
 
   // AFTER the commit: hand the run to the worker.
   try {
     await runQueue.add("run", { runId: run.id }, { jobId: run.id });
   } catch {
-    // Redis was down: the run exists but nobody will ever pick it up.
-    // Mark it failed so it doesn't sit "queued" forever.
-    await db
-      .update(runs)
-      .set({ status: "failed", error: "Could not queue the run", endedAt: new Date() })
-      .where(eq(runs.id, run.id));
+    // The queue refused the job, so no worker will pick it up. Fail the run
+    // AND put the task back in To do, together, so the card isn't stuck.
+    await db.transaction(async (tx) => {
+      await tx
+        .update(runs)
+        .set({ status: "failed", error: "Could not queue the run", endedAt: new Date() })
+        .where(eq(runs.id, run.id));
+      await tx.update(tasks).set({ status: "todo" }).where(eq(tasks.id, task.id));
+    });
+    refresh();
+    return "Could not start the run. Please try again.";
   }
 
   refresh();
+  return null;
 }
