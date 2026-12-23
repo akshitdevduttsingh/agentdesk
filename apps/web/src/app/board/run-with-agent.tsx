@@ -6,7 +6,9 @@ import { startRun } from "./actions";
 type AgentOption = { id: string; name: string };
 
 export function RunWithAgent({ taskId, agents }: { taskId: string; agents: AgentOption[] }) {
-  const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
+  const [pickedId, setPickedId] = useState("");
+  // Worked out on every render, so an agent added later is noticed.
+  const agentId = agents.some((a) => a.id === pickedId) ? pickedId : (agents[0]?.id ?? "");
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -18,7 +20,7 @@ export function RunWithAgent({ taskId, agents }: { taskId: string; agents: Agent
       <div className="flex gap-1">
         <select
           value={agentId}
-          onChange={(e) => setAgentId(e.target.value)}
+          onChange={(e) => setPickedId(e.target.value)}
           className="flex-1 rounded border p-1 text-sm"
         >
           {agents.map((agent) => (
