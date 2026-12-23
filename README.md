@@ -3,7 +3,7 @@
 **A control room for AI agents.** Assign tasks to agents on a board, watch every step they take stream in live, and approve risky actions before they run.
 
 <!-- TODO: add the live demo link here once the repo is public -->
-<!-- TODO: add a GIF of the demo flow here -->
+![Demo: an agent runs a task, pauses for approval, and finishes after a human approves](docs/demo.gif)
 
 ## The demo in 60 seconds
 
@@ -128,7 +128,7 @@ docker-compose.yml   Local Postgres and Redis
 | 4 | Deployed to production | ✅ done |
 | 4 | CI with typecheck, lint and tests | ✅ done |
 | 4 | Agent-loop tests with a mocked model, run in CI | ✅ done |
-| 4 | Demo GIF and video | ⏳ in progress |
+| 4 | Demo GIF and daily run limit | ✅ done |
 
 ### Later
 Team invites and roles, agent roles (e.g. a read-only researcher), drag-and-drop board, more tools (code sandbox, opening PRs), policy files, running one task on several models and comparing them, record-and-replay testing.
