@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { fullPageLoad } from "@/lib/full-page-load";
 
 export default function SignUpPage() {
   const [name, setName] = useState("");
@@ -15,14 +16,14 @@ export default function SignUpPage() {
     setLoading(true);
     setMessage("");
 
-    const { data, error } = await authClient.signUp.email({ name, email, password });
+    const { error } = await authClient.signUp.email({ name, email, password });
 
-    setLoading(false);
     if (error) {
+      setLoading(false);
       setMessage(`❌ ${error.message ?? "Sign-up failed"}`);
-    } else {
-      setMessage(`✅ Signed up as ${data.user.email}`);
+      return;
     }
+    fullPageLoad("/board"); // signing up also signs you in
   }
 
   return (

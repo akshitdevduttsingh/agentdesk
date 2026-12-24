@@ -1,14 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { fullPageLoad } from "@/lib/full-page-load";
 
 export function SignOutButton() {
-  const router = useRouter();
-
   async function handleSignOut() {
     await authClient.signOut(); // deletes the session row + clears the cookie
-    router.refresh(); // re-run the server part of the page → shows logged-out view
+    fullPageLoad("/");
   }
 
   return (
