@@ -2,7 +2,7 @@
 
 **A control room for AI agents.** Assign tasks to agents on a board, watch every step they take stream in live, and approve risky actions before they run.
 
-<!-- TODO: add the live demo link here once the repo is public -->
+**[Try the live demo](https://agentdesk-woad.vercel.app)** · sign up, add an agent, create a task and click **Run**
 ![Demo: an agent runs a task, pauses for approval, and finishes after a human approves](docs/demo.gif)
 
 ## The demo in 60 seconds
@@ -11,6 +11,18 @@
 2. The card moves to **Running** on its own. The agent works in a background worker, and every tool call and answer appears **live** in the run's timeline.
 3. The agent wants to do something **risky** (here: write a new card to your board). It **pauses** and the card moves to **Needs approval**.
 4. You click **Approve** or **Deny**. The run resumes from exactly where it stopped, and the board updates without a refresh.
+
+## What the agents can and can't do
+
+| Can | Can't |
+|---|---|
+| Answer questions and write text | Browse the live web, news or prices |
+| Search Wikipedia | Read private repos or your files |
+| Read a public GitHub repo's description and the start of its README | Run code or send emails |
+| Add a card to your board, after you approve it | Remember earlier runs or chat back and forth |
+
+- **Limits:** 10 runs a day per workspace, 50 a day for the whole demo, and at most 8 agent steps each time a run starts or resumes.
+- This is a learning project. Answers can be wrong, so please don't enter private information.
 
 ## Architecture
 

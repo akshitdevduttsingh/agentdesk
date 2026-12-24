@@ -57,6 +57,18 @@ async function Board() {
       {rows.some((task) => task.status === "running" || task.status === "needs_approval") && (
         <LiveBoard />
       )}
+      <details className="mb-4 max-w-2xl rounded border p-3 text-sm">
+        <summary className="cursor-pointer font-medium">What can I ask an agent to do?</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li>{'Search for "message queue" on Wikipedia and summarise it'}</li>
+          <li>Read the GitHub repo vercel/next.js and explain what it does</li>
+          <li>{'Create a task called "Write tests" (it asks for your approval first)'}</li>
+        </ul>
+        <p className="mt-2 opacity-70">
+          Agents cannot browse the live web or remember earlier runs, and answers can be wrong. Please
+          do not enter private information. Limit: 10 runs per day.
+        </p>
+      </details>
       <form action={createTask} className="mb-6 flex max-w-md gap-2">
         <input
           name="title"
