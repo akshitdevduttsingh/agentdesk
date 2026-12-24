@@ -47,7 +47,7 @@ Why each piece was chosen: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ## Engineering highlights
 
-- **Pause by saving, resume by reloading.** When a risky tool needs approval, the worker saves the whole model conversation to the run and finishes the job. Approving appends the decision and re-queues the same run. A human can take hours to decide without holding a worker. ([worker](apps/worker/src/index.ts), [decision](apps/web/src/app/runs/%5Bid%5D/action.ts))
+- **Pause by saving, resume by reloading.** When a risky tool needs approval, the worker saves the whole model conversation to the run and finishes the job. Approving appends the decision and re-queues the same run. A human can take hours to decide without holding a worker. ([worker](apps/worker/src/run-agent.ts), [decision](apps/web/src/app/runs/%5Bid%5D/action.ts))
 - **No double decisions.** The approval row is locked with `SELECT … FOR UPDATE` inside a transaction, so two fast clicks (or two tabs) can't both approve.
 - **Least privilege for agents.** Each agent row lists the tools it may use and which of them are risky. The model chooses *what* to do; the code decides *what it's allowed* to do, and the workspace a tool writes to is loaded from the run in the database, never taken from the model. ([tools](apps/worker/src/tools.ts))
 - **Idempotent jobs.** A run's job id is the run id, so the same run can't be queued twice. A sweeper re-queues runs stuck in `queued` (e.g. if Redis was down at the wrong moment). ([sweeper](apps/worker/src/sweeper.ts))
