@@ -199,7 +199,7 @@ export const runs = pgTable(
     // Copied from the agent when the run starts: a snapshot of what was used.
     model: text("model").notNull(),
     totalTokens: integer("total_tokens").notNull().default(0),
-    error: text("error"), //// why it failed, if it did
+    error: text("error"), // why it failed, if it did
     // The conversation with the model so far. Saved when the run pauses for
     // approval, loaded again to resume. Null until the first pause.
     messages: jsonb("messages").$type<unknown[]>(),
